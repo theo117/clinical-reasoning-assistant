@@ -34,12 +34,19 @@ npm run dev
 - Clinical API routes require an authenticated Clerk session.
 - Common patient identifiers are screened before AI analysis.
 - OpenAI requests use `store: false`.
-- Consultation content is temporarily held in browser storage for the active
-  workflow and should not be used on shared devices.
+- The Clerk user ID is hashed before it is sent to OpenAI as a safety identifier.
+- Up to 30 anonymized cases, with their analyses and edited drafts, stay in this
+  browser's local storage until they are deleted. They are separated by user but
+  not encrypted, so avoid shared devices.
+- If no AI provider responds, the app falls back to keyword rules and says so.
+  The rules never report an urgency below "urgent". Their critical-feature list
+  in `lib/clinicalEngine.ts` needs clinical review before real-world use.
 
 ## Verification
 
 ```bash
+npm test
+npm run typecheck
 npm run lint
 npm run build
 npm audit --omit=dev

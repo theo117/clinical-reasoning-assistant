@@ -1,6 +1,13 @@
 import "./globals.css";
+import type { Metadata } from "next";
 import { ClerkProvider } from "@clerk/nextjs";
 import AppHeader from "./components/AppHeader";
+
+export const metadata: Metadata = {
+  title: "Clinical Reasoning Assistant",
+  description:
+    "Clinician-facing reasoning and documentation support for anonymized consultation notes. Assistive only.",
+};
 
 export default function RootLayout({
   children,

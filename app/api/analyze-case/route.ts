@@ -4,6 +4,7 @@ import { analyzeClinicalNotes } from "@/lib/clinicalEngine";
 import { analyzeWithOllama, isOllamaEnabled } from "@/lib/ollama";
 import { analyzeWithOpenAI, isOpenAIEnabled } from "@/lib/openai";
 import { validateCaseInput } from "@/lib/caseInput";
+import { describeError } from "@/lib/describeError";
 
 type AnalyzeBody = {
   notes?: string;
@@ -56,6 +57,7 @@ export async function POST(req: Request) {
         followUp,
         referralSpecialty,
         safetyIdentifier: userId,
+        signal: req.signal,
       });
 
       return NextResponse.json({
@@ -65,13 +67,18 @@ export async function POST(req: Request) {
         model: openAIResult.model,
       });
     } catch (error) {
-      console.error("OpenAI analysis failed, trying configured fallbacks.", error);
+      console.error("OpenAI analysis failed, trying configured fallbacks.", describeError(error));
     }
   }
 
   if (isOllamaEnabled()) {
     try {
-      const ollamaResult = await analyzeWithOllama({ notes, summary, followUp });
+      const ollamaResult = await analyzeWithOllama({
+        notes,
+        summary,
+        followUp,
+        referralSpecialty,
+      });
 
       return NextResponse.json({
         ok: true,
@@ -80,7 +87,7 @@ export async function POST(req: Request) {
         model: ollamaResult.model,
       });
     } catch (error) {
-      console.error("Ollama analysis failed, falling back to rule engine.", error);
+      console.error("Ollama analysis failed, falling back to rule engine.", describeError(error));
     }
   }
 

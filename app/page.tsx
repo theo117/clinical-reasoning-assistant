@@ -17,7 +17,7 @@ export default function Home() {
             </p>
             <p className="mt-4 max-w-xl text-sm text-cyan-100/72">
               Built for clinician-authored input with privacy-aware validation
-              and a local-first reasoning workflow.
+              and editable documentation drafts.
             </p>
 
             <div className="mt-8 flex flex-wrap gap-3">
@@ -65,8 +65,8 @@ export default function Home() {
                   Flexible reasoning engine
                 </p>
                 <p className="mt-2 text-sm text-cyan-100/78">
-                  Works with local LLM support when available and falls back to
-                  built-in rules when needed.
+                  Uses the configured AI model and clearly tells you when only
+                  the basic built-in rules were available.
                 </p>
               </div>
 

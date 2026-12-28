@@ -3,58 +3,25 @@
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@clerk/nextjs";
-import { loadSavedCases, saveClinicalCase } from "@/lib/caseStorage";
+import {
+  clearActiveCase,
+  loadActiveCase,
+  loadSavedCase,
+  saveClinicalCase,
+  type AnalysisProvider,
+} from "@/lib/caseStorage";
+import type { ClinicalAnalysis } from "@/lib/clinicalEngine";
 
-type ConsultPayload = {
-  notes: string;
-  summary: string;
-  followUp: string;
-  referralSpecialty: string;
-  caseId?: string;
-  caseLabel?: string;
+type AnalysisResult = {
+  analysis: ClinicalAnalysis;
+  provider?: AnalysisProvider;
+  model?: string;
 };
 
-type DifferentialItem = {
-  condition: string;
-  rationale: string;
-  priority: "high" | "medium" | "low";
-};
-
-type ClinicalAnalysis = {
-  clinicalSummary: string;
-  possibleConsiderations: string[];
-  differential: DifferentialItem[];
-  suggestedChecks: string[];
-  redFlags: string[];
-  lessLikely: string[];
-  missingInformation: string[];
-  detectedSignals: string[];
-  reasoningNarrative: string;
-  urgency: {
-    level: "emergency" | "urgent" | "soon" | "routine" | "monitor";
-    timeframe: string;
-    rationale: string;
-  };
-  nextBestActions: string[];
-  guidelineReferences: Array<{
-    title: string;
-    organization: string;
-    year: string;
-    url: string;
-    relevance: string;
-  }>;
-  clinicalNote: string;
-  soapNote: string;
-  referralLetter: string;
-  workNote: string;
-  medicationSafetyNote: string;
-  safetyNote: string;
-};
-
-type AnalysisProvider = "openai" | "ollama" | "rules";
+type DraftField = "clinicalNote" | "soapNote" | "referralLetter" | "workNote";
 
 type AnalysisResponse =
-  | { ok: true; analysis: ClinicalAnalysis; provider?: AnalysisProvider; model?: string }
+  | ({ ok: true } & AnalysisResult)
   | { ok: false; error?: string };
 
 async function readAnalysisResponse(response: Response): Promise<AnalysisResponse> {
@@ -108,12 +75,16 @@ function DraftEditor({
   value: string;
   onChange: (value: string) => void;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<"idle" | "copied" | "failed">("idle");
 
   async function copyDraft() {
-    await navigator.clipboard.writeText(value);
-    setCopied(true);
-    window.setTimeout(() => setCopied(false), 1800);
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopyStatus("copied");
+    } catch {
+      setCopyStatus("failed");
+    }
+    window.setTimeout(() => setCopyStatus("idle"), 1800);
   }
 
   return (
@@ -124,7 +95,7 @@ function DraftEditor({
           <p className="mt-1 text-xs text-cyan-100/60">Review and edit before use.</p>
         </div>
         <button onClick={copyDraft} className="btn-muted shrink-0 px-4 py-2 text-sm">
-          {copied ? "Copied" : "Copy"}
+          {copyStatus === "copied" ? "Copied" : copyStatus === "failed" ? "Copy failed" : "Copy"}
         </button>
       </div>
       <textarea
@@ -140,40 +111,53 @@ function DraftEditor({
 export default function ResultsPage() {
   const { isLoaded, isSignedIn, userId } = useAuth();
   const router = useRouter();
-  const [analysis, setAnalysis] = useState<ClinicalAnalysis | null>(null);
-  const [provider, setProvider] = useState<AnalysisProvider | null>(null);
-  const [modelName, setModelName] = useState("");
+  const [freshResult, setFreshResult] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState("");
-  const [clinicalNote, setClinicalNote] = useState("");
-  const [soapNote, setSoapNote] = useState("");
-  const [referralLetter, setReferralLetter] = useState("");
-  const [workNote, setWorkNote] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
 
-  const payload = useMemo<ConsultPayload | null>(() => {
-    if (typeof window === "undefined") return null;
-    const raw = localStorage.getItem("consult_payload");
-    if (!raw) return null;
-    try {
-      return JSON.parse(raw) as ConsultPayload;
-    } catch {
-      return null;
-    }
-  }, []);
+  const activeCase = useMemo(
+    () => (userId ? loadActiveCase(userId) : null),
+    [userId]
+  );
+
+  // Reopening or refreshing a case shows its stored analysis. A new request is
+  // only made for a case that has none, or when the clinician asks for a retry.
+  const storedResult = useMemo<AnalysisResult | null>(
+    () =>
+      activeCase?.analysis
+        ? {
+            analysis: activeCase.analysis,
+            provider: activeCase.provider,
+            model: activeCase.model,
+          }
+        : null,
+    [activeCase]
+  );
+  const result = freshResult ?? (attempt === 0 ? storedResult : null);
+  const analysis = result?.analysis ?? null;
+  const provider = result?.provider;
 
   useEffect(() => {
-    if (!payload) return;
-    const activePayload = payload;
+    if (!userId || !activeCase) return;
+    if (attempt === 0 && activeCase.analysis) return;
+    const user = userId;
+    const currentCase = activeCase;
     let isCancelled = false;
     const controller = new AbortController();
 
     async function runAnalysis() {
-      setError("");
       try {
         const response = await fetch("/api/analyze-case", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           signal: controller.signal,
-          body: JSON.stringify(activePayload),
+          body: JSON.stringify({
+            notes: currentCase.notes,
+            summary: currentCase.summary,
+            followUp: currentCase.followUp,
+            referralSpecialty: currentCase.referralSpecialty,
+          }),
         });
         const data = await readAnalysisResponse(response);
         if (isCancelled) return;
@@ -181,31 +165,19 @@ export default function ResultsPage() {
           setError(data.ok === false ? data.error ?? "Analysis failed." : "Analysis failed.");
           return;
         }
-        setAnalysis(data.analysis);
-        setClinicalNote(data.analysis.clinicalNote);
-        setSoapNote(data.analysis.soapNote);
-        setReferralLetter(data.analysis.referralLetter);
-        setWorkNote(data.analysis.workNote);
-        setProvider(data.provider ?? null);
-        setModelName(data.model ?? "");
-
-        if (userId && activePayload.caseId) {
-          const existing = loadSavedCases(userId).find(
-            (item) => item.id === activePayload.caseId
-          );
-          const now = new Date().toISOString();
-          saveClinicalCase(userId, {
-            id: activePayload.caseId,
-            label: activePayload.caseLabel ?? existing?.label ?? "Anonymized case",
-            notes: activePayload.notes,
-            summary: activePayload.summary,
-            followUp: activePayload.followUp,
-            referralSpecialty: activePayload.referralSpecialty,
-            createdAt: existing?.createdAt ?? now,
-            updatedAt: now,
-            analysis: data.analysis,
-          });
-        }
+        const next: AnalysisResult = {
+          analysis: data.analysis,
+          provider: data.provider,
+          model: data.model,
+        };
+        setFreshResult(next);
+        setSaveFailed(
+          !saveClinicalCase(user, {
+            ...currentCase,
+            ...next,
+            updatedAt: new Date().toISOString(),
+          })
+        );
       } catch {
         if (!isCancelled) setError("Analysis failed. Check your connection and retry.");
       }
@@ -216,23 +188,43 @@ export default function ResultsPage() {
       isCancelled = true;
       controller.abort();
     };
-  }, [payload, userId]);
+  }, [activeCase, attempt, userId]);
 
   useEffect(() => {
-    if (isLoaded && !isSignedIn) {
+    if (!isLoaded) return;
+    if (!isSignedIn) {
       router.push("/login");
-    } else if (!payload) {
+    } else if (!activeCase) {
       router.push("/dashboard");
     }
-  }, [isLoaded, isSignedIn, router, payload]);
+  }, [isLoaded, isSignedIn, router, activeCase]);
+
+  function retryAnalysis() {
+    setError("");
+    setFreshResult(null);
+    setAttempt((count) => count + 1);
+  }
+
+  function updateDraft(field: DraftField, value: string) {
+    if (!result || !userId || !activeCase) return;
+    const next = { ...result, analysis: { ...result.analysis, [field]: value } };
+    setFreshResult(next);
+    const saved = loadSavedCase(userId, activeCase.id) ?? activeCase;
+    setSaveFailed(
+      !saveClinicalCase(userId, {
+        ...saved,
+        ...next,
+        updatedAt: new Date().toISOString(),
+      })
+    );
+  }
 
   function handleStartNew() {
-    localStorage.removeItem("consult_notes");
-    localStorage.removeItem("consult_payload");
+    if (userId) clearActiveCase(userId);
     router.push("/dashboard");
   }
 
-  if (!isLoaded || !payload || (!analysis && !error)) {
+  if (!isLoaded || !activeCase || (!analysis && !error)) {
     return (
       <main className="container-frame flex min-h-[70vh] items-center justify-center py-8">
         <div className="surface-card w-full max-w-lg p-8 text-center">
@@ -259,18 +251,51 @@ export default function ResultsPage() {
             )}
           </div>
           <h1 className="display-title mt-4 text-3xl md:text-4xl">Case analysis</h1>
-          {modelName && <p className="mt-2 text-sm text-cyan-100/65">Model: {modelName}</p>}
+          <p className="mt-2 text-sm text-cyan-100/65">
+            {activeCase.label}
+            {result?.model && provider !== "rules" ? ` · Model: ${result.model}` : ""}
+          </p>
         </header>
 
         {error ? (
           <section className="rounded-xl border border-rose-300/35 bg-rose-500/10 p-5 text-rose-100">
-            <p>{error}</p>
-            <button onClick={() => router.push("/dashboard")} className="btn-muted mt-4 px-4 py-2">
-              Return to case
+            <p role="alert">{error}</p>
+            <button onClick={retryAnalysis} className="btn-muted mt-4 px-4 py-2">
+              Retry analysis
             </button>
           </section>
         ) : analysis && (
           <>
+            {provider === "rules" && (
+              <section role="alert" className="rounded-xl border border-amber-300/60 bg-amber-400/15 p-5 text-amber-50">
+                <h2 className="display-title text-xl">AI analysis was not available</h2>
+                <p className="mt-2 text-sm leading-6">
+                  This page was produced by a basic keyword matcher, not by an AI
+                  model. It does not interpret the case and can miss serious
+                  conditions. Retrying replaces the drafts below.
+                </p>
+                <button onClick={retryAnalysis} className="btn-muted mt-4 px-4 py-2">
+                  Retry AI analysis
+                </button>
+              </section>
+            )}
+
+            {saveFailed && (
+              <p role="alert" className="rounded-xl border border-rose-300/35 bg-rose-500/10 p-4 text-sm text-rose-100">
+                This browser could not save the latest changes. Copy your drafts
+                before leaving, or delete old saved cases to free space.
+              </p>
+            )}
+
+            <section className={`rounded-xl border p-5 urgency-${analysis.urgency.level}`}>
+              <p className="text-xs font-semibold uppercase tracking-[0.16em]">{provider === "rules" ? "Provisional urgency" : "Calibrated urgency"}</p>
+              <div className="mt-2 flex flex-wrap items-center gap-3">
+                <h2 className="display-title text-2xl capitalize">{analysis.urgency.level}</h2>
+                <span className="pill">{analysis.urgency.timeframe}</span>
+              </div>
+              <p className="mt-3 text-sm leading-6 opacity-90">{analysis.urgency.rationale}</p>
+            </section>
+
             <section className="surface-card-strong p-5 md:p-6">
               <p className="text-xs uppercase tracking-[0.16em] text-cyan-100/65">Clinical summary</p>
               <p className="mt-3 leading-7 text-cyan-50">{analysis.clinicalSummary}</p>
@@ -279,23 +304,21 @@ export default function ResultsPage() {
               </p>
             </section>
 
-            <section className={`rounded-xl border p-5 urgency-${analysis.urgency.level}`}>
-              <p className="text-xs font-semibold uppercase tracking-[0.16em]">Calibrated urgency</p>
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                <h2 className="display-title text-2xl capitalize">{analysis.urgency.level}</h2>
-                <span className="pill">{analysis.urgency.timeframe}</span>
-              </div>
-              <p className="mt-3 text-sm leading-6 opacity-90">{analysis.urgency.rationale}</p>
-            </section>
-
             <section className="surface-card p-4 md:p-6">
-              <h2 className="display-title text-xl md:text-2xl">Ranked differential</h2>
+              <h2 className="display-title text-xl md:text-2xl">{provider === "rules" ? "Considerations to review (unranked)" : "Ranked differential"}</h2>
+              {analysis.differential.length === 0 && (
+                <p className="mt-4 text-sm text-cyan-100/75">
+                  No differential was produced from these notes.
+                </p>
+              )}
               <div className="mt-4 space-y-3">
                 {analysis.differential.map((item) => (
                   <article key={`${item.condition}-${item.priority}`} className="rounded-xl border border-cyan-200/20 bg-cyan-950/35 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="font-semibold text-cyan-50">{item.condition}</h3>
-                      <span className={`priority-badge priority-${item.priority}`}>{item.priority}</span>
+                      {provider !== "rules" && (
+                        <span className={`priority-badge priority-${item.priority}`}>{item.priority}</span>
+                      )}
                     </div>
                     <p className="mt-2 text-sm leading-6 text-cyan-100/75">{item.rationale}</p>
                   </article>
@@ -343,10 +366,10 @@ export default function ResultsPage() {
             </section>
 
             <div className="grid gap-5 lg:grid-cols-2">
-              <DraftEditor title="Clinical note" value={clinicalNote} onChange={setClinicalNote} />
-              <DraftEditor title="SOAP note" value={soapNote} onChange={setSoapNote} />
-              <DraftEditor title="Referral letter" value={referralLetter} onChange={setReferralLetter} />
-              <DraftEditor title="Privacy-conscious work note" value={workNote} onChange={setWorkNote} />
+              <DraftEditor title="Clinical note" value={analysis.clinicalNote} onChange={(value) => updateDraft("clinicalNote", value)} />
+              <DraftEditor title="SOAP note" value={analysis.soapNote} onChange={(value) => updateDraft("soapNote", value)} />
+              <DraftEditor title="Referral letter" value={analysis.referralLetter} onChange={(value) => updateDraft("referralLetter", value)} />
+              <DraftEditor title="Privacy-conscious work note" value={analysis.workNote} onChange={(value) => updateDraft("workNote", value)} />
             </div>
 
             <section className="rounded-xl border border-cyan-300/25 bg-cyan-500/8 p-4 text-sm text-cyan-50/85">

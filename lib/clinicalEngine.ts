@@ -50,8 +50,8 @@ const RULESETS: RuleSet[] = [
       /\bchest pain\b/i,
       /\bexertional\b/i,
       /\bangina\b/i,
-      /\bpressure\b/i,
-      /\btightness\b/i,
+      /\bchest (?:pressure|tightness|heaviness|discomfort)\b/i,
+      /\b(?:pressure|tightness|heaviness) (?:in|across|on|over) (?:the |his |her |their )?chest\b/i,
     ],
     considerations: [
       "Acute coronary syndrome",
@@ -82,7 +82,7 @@ const RULESETS: RuleSet[] = [
   },
   {
     name: "respiratory",
-    matchers: [/\bcough\b/i, /\bshortness of breath\b/i, /\bdyspn(?:ea|ea)\b/i, /\bwheeze\b/i],
+    matchers: [/\bcough\b/i, /\b(?:shortness of breath|short of breath|breathless(?:ness)?|sob)\b/i, /\bdyspno?ea\b/i, /\bwheez(?:e|es|ing|y)\b/i],
     considerations: [
       "Lower respiratory tract infection",
       "Asthma or reactive airway flare",
@@ -144,7 +144,7 @@ const RULESETS: RuleSet[] = [
   },
   {
     name: "abdominal",
-    matchers: [/\babdominal pain\b/i, /\bepigastric\b/i, /\bruq\b/i, /\bnausea\b/i, /\bvomit(?:ing)?\b/i],
+    matchers: [/\babdominal pain\b/i, /\bepigastric\b/i, /\bruq\b/i, /\bnausea\b/i, /\bvomit(?:ing|ed|s)?\b/i],
     considerations: [
       "Biliary or upper gastrointestinal pathology",
       "Peptic ulcer or gastritis pattern",
@@ -174,8 +174,8 @@ const RULESETS: RuleSet[] = [
     name: "urinary",
     matchers: [
       /\bdysuria\b/i,
-      /\bfrequency\b/i,
-      /\burgency\b/i,
+      /\burinary (?:frequency|urgency)\b|\bfrequency (?:and|or) urgency\b|\burgency (?:and|or) frequency\b/i,
+      /\bfrequency of (?:urination|micturition)\b/i,
       /\bflank pain\b/i,
       /\bhaematuria\b|\bhematuria\b/i,
     ],
@@ -345,12 +345,122 @@ function unique(items: string[]): string[] {
   return [...new Set(items)];
 }
 
+const NEGATION_BEFORE =
+  /\b(?:no|denies|denied|without|nil|negative for)\s+(?:(?:any|known|current|recent|associated|new|further|history of|evidence of|signs? of)\s+)*(?:[\w-]+(?:\s+[\w-]+)?\s+(?:or|nor)\s+)?$/i;
+
+/**
+ * True when the pattern occurs at least once without being directly negated
+ * ("no chest pain", "denies fever or chills"). Only a negation right before the
+ * term counts, so unusual phrasing is treated as present, not dropped.
+ */
+export function mentions(text: string, pattern: RegExp): boolean {
+  const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+  for (const match of text.matchAll(new RegExp(pattern.source, flags))) {
+    const before = text.slice(Math.max(0, match.index - 80), match.index);
+    if (!NEGATION_BEFORE.test(before)) return true;
+  }
+  return false;
+}
+
+/**
+ * Observations in the extreme (single-parameter score of 3) range of NEWS2,
+ * Royal College of Physicians, 2017. These are adult thresholds. The GCS check
+ * stands in for the NEWS2 "not alert" criterion.
+ */
+const VITAL_SIGN_RULES: Array<{
+  label: string;
+  regex: RegExp;
+  isCritical: (value: number) => boolean;
+}> = [
+  {
+    label: "GCS",
+    regex: /\bgcs\s*(?:score|of|is|was|[:=])?\s*(\d{1,2})\b/gi,
+    isCritical: (value) => value >= 3 && value < 15,
+  },
+  {
+    label: "Systolic BP",
+    regex: /\b(\d{2,3})\s*\/\s*\d{2,3}\b(?!\s*\/)/g,
+    isCritical: (value) => (value >= 40 && value <= 90) || (value >= 220 && value <= 300),
+  },
+  {
+    label: "SpO2",
+    regex: /\b(?:spo2|sp02|sao2|sats?|oxygen saturations?|o2 sats?)\s*(?:of|is|was|at|[:=])?\s*(\d{2,3})\b/gi,
+    isCritical: (value) => value >= 40 && value <= 91,
+  },
+  {
+    label: "Respiratory rate",
+    regex: /\b(?:rr|resp(?:iratory)? rate)\s*(?:of|is|was|[:=])?\s*(\d{1,2})\b/gi,
+    isCritical: (value) => value <= 8 || value >= 25,
+  },
+  {
+    label: "Heart rate",
+    regex: /\b(?:hr|heart rate|pulse(?: rate)?)\s*(?:of|is|was|[:=])?\s*(\d{2,3})\b/gi,
+    isCritical: (value) => value <= 40 || value >= 131,
+  },
+];
+
+const CRITICAL_FEATURE_RULES: Array<{ label: string; regex: RegExp }> = [
+  {
+    label: "Reduced consciousness",
+    regex: /\b(?:unconscious|unresponsive|obtunded|(?:reduced|decreased|altered) (?:level of )?consciousness)\b/i,
+  },
+  {
+    label: "Chest pain at rest",
+    regex: /\b(?:chest pain|angina)(?: \w+){0,3} at rest\b/i,
+  },
+  {
+    label: "Sudden severe headache",
+    regex: /\b(?:thunderclap|worst headache|sudden(?:[- ]onset)? severe headache)\b/i,
+  },
+  {
+    label: "Possible acute stroke feature",
+    regex: /\b(?:facial droop|slurred speech|hemi(?:paresis|plegia)|(?:one|left|right)[- ]sided weakness)\b/i,
+  },
+  {
+    label: "Possible cauda equina feature",
+    regex: /\b(?:saddle an(?:ae|e)sthesia|saddle numbness)\b/i,
+  },
+  {
+    label: "Significant bleeding",
+    regex: /\b(?:ha?ematemesis|mela?ena|vomiting blood)\b/i,
+  },
+  {
+    label: "Airway or breathing compromise",
+    regex: /\b(?:stridor|cyanos(?:is|ed)|cyanotic|anaphyla(?:xis|ctic))\b/i,
+  },
+  {
+    label: "Possible meningism",
+    regex: /\b(?:neck stiffness|stiff neck|meningism|non-?blanching)\b/i,
+  },
+  {
+    label: "Suicide or self-harm risk",
+    regex: /\b(?:suicidal|suicide attempt|overdose)\b/i,
+  },
+];
+
+function findCriticalFeatures(text: string): string[] {
+  const found = CRITICAL_FEATURE_RULES.filter((rule) =>
+    mentions(text, rule.regex)
+  ).map((rule) => rule.label);
+
+  for (const rule of VITAL_SIGN_RULES) {
+    for (const match of text.matchAll(rule.regex)) {
+      if (rule.isCritical(Number(match[1]))) {
+        found.push(`${rule.label} ${match[1]}`);
+        break;
+      }
+    }
+  }
+
+  return found;
+}
+
 function scoreRules(text: string): RuleSet[] {
   return RULESETS
     .map((rule) => ({
       rule,
       score: rule.matchers.reduce(
-        (count, matcher) => count + (matcher.test(text) ? 1 : 0),
+        (count, matcher) => count + (mentions(text, matcher) ? 1 : 0),
         0
       ),
     }))
@@ -408,6 +518,7 @@ export function analyzeClinicalNotes(input: {
     };
   }
 
+  const criticalFeatures = findCriticalFeatures(combinedText);
   const matchedRules = scoreRules(combinedText);
   const seededRules = matchedRules.length > 0 ? matchedRules.slice(0, 2) : [];
 
@@ -426,7 +537,7 @@ export function analyzeClinicalNotes(input: {
   );
 
   for (const signalRule of RISK_SIGNAL_RULES) {
-    if (signalRule.regex.test(combinedText)) {
+    if (mentions(combinedText, signalRule.regex)) {
       detectedSignals.push(signalRule.label);
       if (signalRule.checks) {
         suggestedChecks.push(...signalRule.checks);
@@ -437,11 +548,13 @@ export function analyzeClinicalNotes(input: {
     }
   }
 
+  const documentedRedFlags = criticalFeatures.map(
+    (feature) => `Documented: ${feature}`
+  );
+
   if (possibleConsiderations.length === 0) {
     possibleConsiderations.push(
-      "Broad undifferentiated presentation based on limited rule matches",
-      "Common benign causes should be balanced against time-critical pathology",
-      "Prototype rule coverage is strongest for chest pain, respiratory, abdominal, neurologic, infection, urinary, back pain, and dizziness presentations"
+      "[no pattern recognised by the built-in rules; clinician to complete]"
     );
   }
 
@@ -468,34 +581,52 @@ export function analyzeClinicalNotes(input: {
   return {
     clinicalSummary: combinedText.slice(0, 700),
     possibleConsiderations: unique(possibleConsiderations).slice(0, 5),
-    differential: unique(possibleConsiderations)
+    differential: unique(seededRules.flatMap((rule) => rule.considerations))
       .slice(0, 5)
-      .map((condition, index) => ({
+      .map((condition) => ({
         condition,
         rationale:
-          "Rule-based consideration triggered by features in the clinician-authored notes; correlate with history and examination.",
-        priority: index === 0 ? "high" : index < 3 ? "medium" : "low",
+          "Suggested by keywords in the notes, not by clinical assessment. The order does not reflect likelihood; correlate with history and examination.",
+        priority: "medium" as const,
       })),
     suggestedChecks: unique(suggestedChecks).slice(0, 6),
-    redFlags: unique(redFlags).slice(0, 6),
+    // Every documented feature is kept; only the generic prompts are trimmed.
+    redFlags: [
+      ...documentedRedFlags,
+      ...unique(redFlags)
+        .slice(0, 6)
+        .map((flag) => `Check for: ${flag}`),
+    ],
     lessLikely: unique(lessLikely).slice(0, 4),
     missingInformation: [
       "Confirm onset, duration, severity, progression, and associated symptoms",
       "Document relevant vital signs, examination findings, comorbidities, medicines, and key negatives",
     ],
     detectedSignals: unique(detectedSignals).slice(0, 6),
-    reasoningNarrative:
-      "The built-in rules matched the documented presentation to a limited set of clinical patterns. Review the listed time-critical possibilities first, then use targeted history, examination, and investigations to refine the differential.",
-    urgency: {
-      level: redFlags.length > 2 ? "urgent" : "routine",
-      timeframe:
-        redFlags.length > 2
-          ? "Prompt same-day clinical review if the listed red flags are present"
-          : "Timing depends on clinical findings and patient stability",
-      rationale:
-        "Rule-based urgency is provisional and must be confirmed against the patient's current physiology and examination.",
-    },
-    nextBestActions: unique(suggestedChecks).slice(0, 4),
+    reasoningNarrative: seededRules.length === 0
+      ? "The built-in rules did not recognise this presentation, so no differential is offered. They cover chest pain, respiratory, abdominal, neurologic, infection, urinary, back pain, and dizziness presentations only."
+      : "The built-in rules matched the documented presentation to a limited set of clinical patterns. Review the listed time-critical possibilities first, then use targeted history, examination, and investigations to refine the differential.",
+    // Keyword rules cannot establish that a patient is safe to wait, so the
+    // fallback never reports anything lower than "urgent".
+    urgency:
+      criticalFeatures.length > 0
+        ? {
+            level: "emergency",
+            timeframe: "Immediate clinical assessment",
+            rationale: `The notes document: ${criticalFeatures.join("; ")}. Vital-sign limits are adult NEWS2 values; interpret them by age and context.`,
+          }
+        : {
+            level: "urgent",
+            timeframe: "Not established by rules; clinician to determine",
+            rationale:
+              "No critical feature was recognised by the built-in keyword rules. This does not exclude one. Confirm urgency against current physiology and examination.",
+          },
+    nextBestActions: unique([
+      ...(criticalFeatures.length > 0
+        ? ["Assess the patient immediately and escalate according to local emergency protocol"]
+        : []),
+      ...suggestedChecks,
+    ]).slice(0, 4),
     guidelineReferences: [],
     clinicalNote: [
       "Clinical note",
@@ -520,7 +651,7 @@ export function analyzeClinicalNotes(input: {
       combinedText,
       "",
       `Key considerations: ${unique(possibleConsiderations).slice(0, 5).join("; ")}.`,
-      `Red flags to review: ${unique(redFlags).slice(0, 6).join("; ")}.`,
+      `Documented features of concern: ${criticalFeatures.join("; ") || "[clinician to complete]"}.`,
       "",
       "Kind regards,",
       "Referring clinician",
