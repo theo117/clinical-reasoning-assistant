@@ -3,7 +3,9 @@ import { NextResponse } from "next/server";
 import { analyzeClinicalNotes } from "@/lib/clinicalEngine";
 import { analyzeWithOllama, isOllamaEnabled } from "@/lib/ollama";
 import { analyzeWithOpenAI, isOpenAIEnabled } from "@/lib/openai";
+import { consumeAiRequest } from "@/lib/usageLimit";
 import { validateCaseInput } from "@/lib/caseInput";
+import { describeError } from "@/lib/describeError";
 
 type AnalyzeBody = {
   notes?: string;
@@ -49,6 +51,18 @@ export async function POST(req: Request) {
   const { notes, summary, followUp, referralSpecialty } = validation.input;
 
   if (isOpenAIEnabled()) {
+    // Only the paid provider is limited; local models and rules cost nothing.
+    const usage = await consumeAiRequest(userId);
+    if (!usage.allowed) {
+      return NextResponse.json(
+        { ok: false, error: usage.error },
+        {
+          status: 429,
+          headers: { "Retry-After": String(usage.retryAfterSeconds) },
+        }
+      );
+    }
+
     try {
       const openAIResult = await analyzeWithOpenAI({
         notes,
@@ -56,6 +70,7 @@ export async function POST(req: Request) {
         followUp,
         referralSpecialty,
         safetyIdentifier: userId,
+        signal: req.signal,
       });
 
       return NextResponse.json({
@@ -65,13 +80,18 @@ export async function POST(req: Request) {
         model: openAIResult.model,
       });
     } catch (error) {
-      console.error("OpenAI analysis failed, trying configured fallbacks.", error);
+      console.error("OpenAI analysis failed, trying configured fallbacks.", describeError(error));
     }
   }
 
   if (isOllamaEnabled()) {
     try {
-      const ollamaResult = await analyzeWithOllama({ notes, summary, followUp });
+      const ollamaResult = await analyzeWithOllama({
+        notes,
+        summary,
+        followUp,
+        referralSpecialty,
+      });
 
       return NextResponse.json({
         ok: true,
@@ -80,7 +100,7 @@ export async function POST(req: Request) {
         model: ollamaResult.model,
       });
     } catch (error) {
-      console.error("Ollama analysis failed, falling back to rule engine.", error);
+      console.error("Ollama analysis failed, falling back to rule engine.", describeError(error));
     }
   }
 

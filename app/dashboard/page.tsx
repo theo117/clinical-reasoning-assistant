@@ -5,17 +5,24 @@ import { useClerk, useUser } from "@clerk/nextjs";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
+  DEFAULT_REFERRAL_SPECIALTY,
   formatValidationError,
   MAX_FOLLOW_UP_CHARS,
   MAX_NOTES_CHARS,
+  REFERRAL_SPECIALTIES,
   validateCaseInput,
 } from "@/lib/caseInput";
 import {
+  clearActiveCase,
   deleteClinicalCase,
+  loadActiveCase,
   loadSavedCases,
+  removeLegacyCaseData,
   saveClinicalCase,
+  setActiveCaseId,
   type SavedClinicalCase,
 } from "@/lib/caseStorage";
+import { detectPhi } from "@/lib/piiGuard";
 
 type ValidationResponse = {
   ok: boolean;
@@ -31,7 +38,7 @@ export default function Dashboard() {
   const [caseId, setCaseId] = useState("");
   const [caseLabel, setCaseLabel] = useState("");
   const [followUp, setFollowUp] = useState("");
-  const [referralSpecialty, setReferralSpecialty] = useState("General specialist");
+  const [referralSpecialty, setReferralSpecialty] = useState<string>(DEFAULT_REFERRAL_SPECIALTY);
   const [savedCases, setSavedCases] = useState<SavedClinicalCase[]>([]);
   const [phiError, setPhiError] = useState("");
   const [isValidating, setIsValidating] = useState(false);
@@ -53,7 +60,13 @@ export default function Dashboard() {
     if (!user?.id) return;
     const userId = user.id;
     const refreshSavedCases = () => setSavedCases(loadSavedCases(userId));
-    queueMicrotask(refreshSavedCases);
+    queueMicrotask(() => {
+      removeLegacyCaseData();
+      refreshSavedCases();
+      // "Edit case" on the results page returns here with the case still open.
+      const activeCase = loadActiveCase(userId);
+      if (activeCase) loadCase(activeCase);
+    });
     window.addEventListener("storage", refreshSavedCases);
     return () => window.removeEventListener("storage", refreshSavedCases);
   }, [user?.id]);
@@ -67,12 +80,19 @@ export default function Dashboard() {
     setPhiError("");
   }
 
+  function openAnalysis(clinicalCase: SavedClinicalCase) {
+    if (!user?.id) return;
+    setActiveCaseId(user.id, clinicalCase.id);
+    router.push("/results");
+  }
+
   function startBlankCase() {
+    if (user?.id) clearActiveCase(user.id);
     setCaseId("");
     setCaseLabel("");
     setNotes("");
     setFollowUp("");
-    setReferralSpecialty("General specialist");
+    setReferralSpecialty(DEFAULT_REFERRAL_SPECIALTY);
     setPhiError("");
   }
 
@@ -85,6 +105,15 @@ export default function Dashboard() {
 
     if (!localValidation.ok) {
       setPhiError(formatValidationError(localValidation));
+      return;
+    }
+
+    // The label is stored and shown with the case, so it is screened as well.
+    const labelMatches = detectPhi(caseLabel);
+    if (labelMatches.length > 0) {
+      setPhiError(
+        `Remove identifiers from the case label (${labelMatches.map((match) => match.label).join(", ")}).`
+      );
       return;
     }
 
@@ -121,16 +150,15 @@ export default function Dashboard() {
         updatedAt: now,
       };
 
-      if (user?.id) {
-        saveClinicalCase(user.id, activeCase);
-        setSavedCases(loadSavedCases(user.id));
+      if (!user?.id) {
+        setPhiError("Your session has ended. Sign in again to continue.");
+        return;
       }
-
-      localStorage.setItem("consult_notes", localValidation.input.notes);
-      localStorage.setItem(
-        "consult_payload",
-        JSON.stringify({ ...localValidation.input, caseId: activeId, caseLabel: activeCase.label })
-      );
+      if (!saveClinicalCase(user.id, activeCase)) {
+        setPhiError("This browser could not store the case. Delete old saved cases and retry.");
+        return;
+      }
+      setActiveCaseId(user.id, activeId);
       router.push("/results");
     } catch {
       setPhiError("Validation failed. Check your connection and retry.");
@@ -159,6 +187,7 @@ export default function Dashboard() {
 
           <button
             onClick={async () => {
+              if (user?.id) clearActiveCase(user.id);
               await signOut();
               router.push("/login");
             }}
@@ -216,6 +245,14 @@ export default function Dashboard() {
                         Updated {new Date(clinicalCase.updatedAt).toLocaleString()}
                       </span>
                     </button>
+                    {clinicalCase.analysis && (
+                      <button
+                        onClick={() => openAnalysis(clinicalCase)}
+                        className="mr-4 mt-2 text-xs text-cyan-200 underline underline-offset-4 hover:text-cyan-50"
+                      >
+                        View analysis
+                      </button>
+                    )}
                     <button
                       onClick={() => {
                         if (!user?.id || !window.confirm("Delete this locally saved case?")) return;
@@ -253,6 +290,7 @@ export default function Dashboard() {
             }}
             placeholder={"Example:\nPresenting complaint and timeline...\nRelevant positives and negatives...\nVitals and examination...\nHistory, medicines, allergies and risk factors..."}
             className="field-textarea min-h-70"
+            aria-label="Anonymized consultation notes"
             aria-describedby="notes-guidance notes-count"
           />
 
@@ -279,21 +317,14 @@ export default function Dashboard() {
               onChange={(event) => setReferralSpecialty(event.target.value)}
               className="field"
             >
-              <option>General specialist</option>
-              <option>Emergency department</option>
-              <option>Internal medicine</option>
-              <option>General surgery</option>
-              <option>Cardiology</option>
-              <option>Paediatrics</option>
-              <option>Obstetrics and gynaecology</option>
-              <option>Neurology</option>
-              <option>Psychiatry</option>
-              <option>Orthopaedics</option>
+              {REFERRAL_SPECIALTIES.map((specialty) => (
+                <option key={specialty}>{specialty}</option>
+              ))}
             </select>
           </label>
 
           {phiError && (
-            <p className="rounded-lg border border-rose-300/35 bg-rose-500/10 px-3 py-2 text-sm text-rose-100">
+            <p role="alert" className="rounded-lg border border-rose-300/35 bg-rose-500/10 px-3 py-2 text-sm text-rose-100">
               {phiError}
             </p>
           )}

@@ -1,35 +1,41 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import {
+  calculateDose,
+  formatAmount,
+  type DoseField,
+  type DoseInputs,
+} from "@/lib/doseCalculator";
 
-function positiveNumber(value: string): number | null {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : null;
-}
+const EMPTY_INPUTS: DoseInputs = {
+  weight: "",
+  protocolDose: "",
+  maximumDose: "",
+  concentration: "",
+};
+
+const FIELDS: Array<{ name: DoseField; label: string; placeholder?: string }> = [
+  { name: "weight", label: "Weight (kg)", placeholder: "e.g. 18.5" },
+  {
+    name: "protocolDose",
+    label: "Verified protocol dose (mg/kg per dose)",
+    placeholder: "Enter from verified protocol",
+  },
+  { name: "maximumDose", label: "Maximum single dose (mg, optional)" },
+  { name: "concentration", label: "Formulation concentration (mg/mL, optional)" },
+];
 
 export default function CalculatorsPage() {
-  const [weight, setWeight] = useState("");
-  const [protocolDose, setProtocolDose] = useState("");
-  const [maximumDose, setMaximumDose] = useState("");
-  const [concentration, setConcentration] = useState("");
+  const [inputs, setInputs] = useState(EMPTY_INPUTS);
   const [protocolConfirmed, setProtocolConfirmed] = useState(false);
+  const { errors, result } = calculateDose(inputs);
 
-  const result = useMemo(() => {
-    const weightKg = positiveNumber(weight);
-    const doseMgKg = positiveNumber(protocolDose);
-    const maxMg = maximumDose ? positiveNumber(maximumDose) : null;
-    const concentrationMgMl = concentration ? positiveNumber(concentration) : null;
-
-    if (!weightKg || !doseMgKg) return null;
-    const calculatedMg = weightKg * doseMgKg;
-    const doseMg = maxMg ? Math.min(calculatedMg, maxMg) : calculatedMg;
-    return {
-      calculatedMg,
-      doseMg,
-      capped: Boolean(maxMg && calculatedMg > maxMg),
-      volumeMl: concentrationMgMl ? doseMg / concentrationMgMl : null,
-    };
-  }, [concentration, maximumDose, protocolDose, weight]);
+  function updateField(name: DoseField, value: string) {
+    setInputs((current) => ({ ...current, [name]: value }));
+    // The confirmation covers specific values, so changing one withdraws it.
+    setProtocolConfirmed(false);
+  }
 
   return (
     <main className="min-h-screen py-5 md:py-10">
@@ -51,22 +57,25 @@ export default function CalculatorsPage() {
         </section>
 
         <section className="surface-card-strong grid gap-4 p-5 md:grid-cols-2 md:p-7">
-          <label className="space-y-2">
-            <span className="text-sm text-cyan-50">Weight (kg)</span>
-            <input inputMode="decimal" value={weight} onChange={(e) => setWeight(e.target.value)} className="field" placeholder="e.g. 18.5" />
-          </label>
-          <label className="space-y-2">
-            <span className="text-sm text-cyan-50">Verified protocol dose (mg/kg per dose)</span>
-            <input inputMode="decimal" value={protocolDose} onChange={(e) => setProtocolDose(e.target.value)} className="field" placeholder="Enter from verified protocol" />
-          </label>
-          <label className="space-y-2">
-            <span className="text-sm text-cyan-50">Maximum single dose (mg, optional)</span>
-            <input inputMode="decimal" value={maximumDose} onChange={(e) => setMaximumDose(e.target.value)} className="field" />
-          </label>
-          <label className="space-y-2">
-            <span className="text-sm text-cyan-50">Formulation concentration (mg/mL, optional)</span>
-            <input inputMode="decimal" value={concentration} onChange={(e) => setConcentration(e.target.value)} className="field" />
-          </label>
+          {FIELDS.map(({ name, label, placeholder }) => (
+            <label key={name} className="space-y-2">
+              <span className="text-sm text-cyan-50">{label}</span>
+              <input
+                inputMode="decimal"
+                value={inputs[name]}
+                onChange={(event) => updateField(name, event.target.value)}
+                className="field"
+                placeholder={placeholder}
+                aria-invalid={Boolean(errors[name])}
+                aria-describedby={errors[name] ? `${name}-error` : undefined}
+              />
+              {errors[name] && (
+                <span id={`${name}-error`} className="block text-xs text-rose-200">
+                  {errors[name]}
+                </span>
+              )}
+            </label>
+          ))}
 
           <label className="flex items-start gap-3 rounded-lg border border-cyan-200/20 bg-cyan-950/35 p-4 md:col-span-2">
             <input type="checkbox" checked={protocolConfirmed} onChange={(e) => setProtocolConfirmed(e.target.checked)} className="mt-1" />
@@ -84,17 +93,19 @@ export default function CalculatorsPage() {
             <dl className="mt-4 grid gap-4 sm:grid-cols-2">
               <div className="rounded-lg border border-cyan-200/20 bg-cyan-950/35 p-4">
                 <dt className="text-xs uppercase tracking-wide text-cyan-100/60">Calculated amount</dt>
-                <dd className="mt-2 text-2xl font-semibold text-cyan-50">{result.calculatedMg.toFixed(2)} mg</dd>
+                <dd className="mt-2 text-2xl font-semibold text-cyan-50">{formatAmount(result.calculatedMg)} mg</dd>
               </div>
               <div className="rounded-lg border border-cyan-200/20 bg-cyan-950/35 p-4">
-                <dt className="text-xs uppercase tracking-wide text-cyan-100/60">After supplied maximum</dt>
-                <dd className="mt-2 text-2xl font-semibold text-cyan-50">{result.doseMg.toFixed(2)} mg</dd>
+                <dt className="text-xs uppercase tracking-wide text-cyan-100/60">
+                  {inputs.maximumDose.trim() ? "After supplied maximum" : "No maximum supplied"}
+                </dt>
+                <dd className="mt-2 text-2xl font-semibold text-cyan-50">{formatAmount(result.doseMg)} mg</dd>
                 {result.capped && <p className="mt-1 text-xs text-amber-200">Capped at the maximum you supplied.</p>}
               </div>
               {result.volumeMl !== null && (
                 <div className="rounded-lg border border-cyan-200/20 bg-cyan-950/35 p-4 sm:col-span-2">
                   <dt className="text-xs uppercase tracking-wide text-cyan-100/60">Volume at supplied concentration</dt>
-                  <dd className="mt-2 text-2xl font-semibold text-cyan-50">{result.volumeMl.toFixed(2)} mL</dd>
+                  <dd className="mt-2 text-2xl font-semibold text-cyan-50">{formatAmount(result.volumeMl)} mL</dd>
                 </div>
               )}
             </dl>
@@ -104,7 +115,7 @@ export default function CalculatorsPage() {
           </section>
         ) : (
           <p className="rounded-xl border border-cyan-200/20 bg-cyan-950/30 p-4 text-sm text-cyan-100/70">
-            Complete the required fields and protocol confirmation to display a result.
+            Complete the required fields, correct any errors, and tick the protocol confirmation to display a result.
           </p>
         )}
       </section>

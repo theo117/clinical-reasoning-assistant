@@ -17,15 +17,15 @@ export default function AppHeader() {
 
   return (
     <header className="sticky top-0 z-40 border-b border-cyan-200/10 bg-[rgba(4,18,24,0.82)] backdrop-blur-xl">
-      <div className="container-frame flex items-center justify-between gap-3 py-3 md:py-4">
+      <div className="container-frame flex flex-wrap items-center justify-between gap-x-3 gap-y-2 py-3 md:py-4">
         <Link href="/" className="flex items-center gap-3">
-          <span className="pill hidden sm:inline-flex">Clinician Workspace</span>
+          <span className="pill max-sm:hidden!">Clinician Workspace</span>
           <span className="display-title text-lg text-cyan-50">
             Clinical Reasoning Assistant
           </span>
         </Link>
 
-        <nav className="hidden flex-wrap gap-2 md:flex">
+        <nav aria-label="Main" className="order-last flex w-full gap-1 overflow-x-auto md:order-none md:ml-auto md:w-auto md:gap-2">
           {navItems.map((item) => {
             const isActive =
               item.href === "/"
@@ -37,7 +37,7 @@ export default function AppHeader() {
                 key={item.href}
                 href={item.href}
                 aria-current={isActive ? "page" : undefined}
-                className={`rounded-full px-4 py-2 text-sm transition-colors ${
+                className={`shrink-0 rounded-full px-3 py-2 text-sm transition-colors md:px-4 ${
                   isActive
                     ? "bg-cyan-400/14 text-cyan-50 ring-1 ring-cyan-300/35"
                     : "text-cyan-100/75 hover:bg-cyan-400/10 hover:text-cyan-50"
@@ -47,13 +47,13 @@ export default function AppHeader() {
               </Link>
             );
           })}
-          {isLoaded && !isSignedIn ? (
-            <Link href="/login" className="rounded-full px-4 py-2 text-sm text-cyan-100/75 hover:bg-cyan-400/10 hover:text-cyan-50">
-              Sign In
-            </Link>
-          ) : null}
-          {isLoaded && isSignedIn ? <UserButton /> : null}
         </nav>
+        {isLoaded && !isSignedIn ? (
+          <Link href="/login" className="rounded-full px-4 py-2 text-sm text-cyan-100/75 hover:bg-cyan-400/10 hover:text-cyan-50">
+            Sign In
+          </Link>
+        ) : null}
+        {isLoaded && isSignedIn ? <UserButton /> : null}
       </div>
     </header>
   );

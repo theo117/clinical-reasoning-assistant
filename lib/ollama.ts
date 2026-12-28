@@ -1,4 +1,5 @@
 import type { ClinicalAnalysis } from "@/lib/clinicalEngine";
+import { describeError } from "@/lib/describeError";
 
 type OllamaChatMessage = {
   role: "system" | "user" | "assistant";
@@ -47,7 +48,12 @@ function getOllamaConfig() {
   };
 }
 
-function buildPrompt(input: { notes?: string; summary?: string; followUp?: string }) {
+function buildPrompt(input: {
+  notes?: string;
+  summary?: string;
+  followUp?: string;
+  referralSpecialty?: string;
+}) {
   const notes = input.notes?.trim() ?? "";
   const summary = input.summary?.trim() ?? "";
   const followUp = input.followUp?.trim() ?? "";
@@ -67,6 +73,8 @@ function buildPrompt(input: { notes?: string; summary?: string; followUp?: strin
     "- Keep detectedSignals to 2-6 items.",
     '- safetyNote must say this is assistive and not a diagnosis.',
     "- Use careful, clinician-support wording.",
+    `- Address the referral letter to ${input.referralSpecialty || "General specialist"}.`,
+    "- Never invent findings. Mark missing facts with [not provided].",
   ].join("\n");
 
   const user = [
@@ -281,6 +289,7 @@ export async function analyzeWithOllama(input: {
   notes?: string;
   summary?: string;
   followUp?: string;
+  referralSpecialty?: string;
 }): Promise<OllamaAnalysisResult> {
   const { baseUrl, models, timeoutMs } = getOllamaConfig();
   const { system, user } = buildPrompt(input);
@@ -299,7 +308,7 @@ export async function analyzeWithOllama(input: {
       return { analysis, model };
     } catch (error) {
       lastError = error;
-      console.warn(`Ollama model ${model} failed. Trying next configured model.`, error);
+      console.warn(`Ollama model ${model} failed. Trying next configured model.`, describeError(error));
     }
   }
 

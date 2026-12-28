@@ -4,6 +4,21 @@ export const MAX_NOTES_CHARS = 6000;
 export const MAX_SUMMARY_CHARS = 3000;
 export const MAX_FOLLOW_UP_CHARS = 4000;
 
+export const REFERRAL_SPECIALTIES = [
+  "General specialist",
+  "Emergency department",
+  "Internal medicine",
+  "General surgery",
+  "Cardiology",
+  "Paediatrics",
+  "Obstetrics and gynaecology",
+  "Neurology",
+  "Psychiatry",
+  "Orthopaedics",
+] as const;
+
+export const DEFAULT_REFERRAL_SPECIALTY = REFERRAL_SPECIALTIES[0];
+
 export type CaseInput = {
   notes: string;
   summary: string;
@@ -27,6 +42,16 @@ function normalizeText(value: unknown): string {
   return typeof value === "string" ? value.trim() : "";
 }
 
+// The destination is placed in the model's instructions, so only known values
+// are accepted.
+function normalizeReferralSpecialty(value: unknown): string {
+  const requested = normalizeText(value);
+  return (
+    REFERRAL_SPECIALTIES.find((specialty) => specialty === requested) ??
+    DEFAULT_REFERRAL_SPECIALTY
+  );
+}
+
 export function normalizeCaseInput(input: {
   notes?: unknown;
   summary?: unknown;
@@ -37,7 +62,7 @@ export function normalizeCaseInput(input: {
     notes: normalizeText(input.notes),
     summary: normalizeText(input.summary),
     followUp: normalizeText(input.followUp),
-    referralSpecialty: normalizeText(input.referralSpecialty).slice(0, 80),
+    referralSpecialty: normalizeReferralSpecialty(input.referralSpecialty),
   };
 }
 
