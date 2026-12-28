@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { analyzeClinicalNotes } from "@/lib/clinicalEngine";
 import { analyzeWithOllama, isOllamaEnabled } from "@/lib/ollama";
 import { analyzeWithOpenAI, isOpenAIEnabled } from "@/lib/openai";
+import { consumeAiRequest } from "@/lib/usageLimit";
 import { validateCaseInput } from "@/lib/caseInput";
 import { describeError } from "@/lib/describeError";
 
@@ -50,6 +51,18 @@ export async function POST(req: Request) {
   const { notes, summary, followUp, referralSpecialty } = validation.input;
 
   if (isOpenAIEnabled()) {
+    // Only the paid provider is limited; local models and rules cost nothing.
+    const usage = await consumeAiRequest(userId);
+    if (!usage.allowed) {
+      return NextResponse.json(
+        { ok: false, error: usage.error },
+        {
+          status: 429,
+          headers: { "Retry-After": String(usage.retryAfterSeconds) },
+        }
+      );
+    }
+
     try {
       const openAIResult = await analyzeWithOpenAI({
         notes,

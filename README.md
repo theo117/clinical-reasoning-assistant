@@ -22,11 +22,23 @@ clinical judgment. Do not enter patient-identifiable information.
    through a `NEXT_PUBLIC_` variable or commit it to the repository.
 5. Optionally set `OPENAI_MODEL` (defaults to `gpt-5.6-terra`).
 6. Keep `OLLAMA_ENABLED=false` when using OpenAI.
-7. Start the app:
+7. For any deployment, create an Upstash Redis database and set
+   `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`. See Usage limits.
+8. Start the app:
 
 ```bash
 npm run dev
 ```
+
+## Usage limits
+
+Each user can request 5 OpenAI analyses per minute and 50 per day. Change this
+with `AI_LIMIT_PER_MINUTE` and `AI_LIMIT_PER_DAY`. Days reset at 00:00 UTC.
+
+Counts are shared through Upstash Redis, keyed by a hash of the user ID. Without
+Redis, or while it is unreachable, each server instance counts separately in
+memory, so on serverless hosting a user can exceed the limits. The limits are per
+user, so also set a monthly budget in the OpenAI dashboard.
 
 ## Safety
 

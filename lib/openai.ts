@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
 import type { ClinicalAnalysis } from "@/lib/clinicalEngine";
+import { hashIdentifier } from "@/lib/hashIdentifier";
 import { normalizeClinicalAnalysis } from "@/lib/ollama";
 
 const DEFAULT_MODEL = "gpt-5.6-terra";
@@ -27,11 +27,6 @@ export type OpenAIAnalysisResult = {
 export function isOpenAIEnabled(): boolean {
   const key = process.env.OPENAI_API_KEY;
   return Boolean(key) && !key?.startsWith("replace-with");
-}
-
-// OpenAI only needs a stable value per user, so the account ID is not shared.
-function hashIdentifier(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
 }
 
 function readOutputText(payload: OpenAIResponse): string {
